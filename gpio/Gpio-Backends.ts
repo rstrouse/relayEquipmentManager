@@ -1,6 +1,7 @@
 import * as fs from "fs";
 
 import { GpioPin } from "../boards/Controller";
+import { logger } from "../logger/Logger";
 
 export interface BackendContext {
     controllerType: string;
@@ -147,7 +148,27 @@ class SysfsOnOffBackend implements GpioBackend {
         };
     }
     public createGpio(address: BackendPinAddress, direction: string, edge: string, options: any): any {
-        return new this.gp(address.gpio, direction, edge, options);
+        try {
+            return new this.gp(address.gpio, direction, edge, options);
+        } catch (err) {
+            // On Pi 5 (pinctrl-rp1) the edge write can fail with EINVAL right after a fresh export. The line is left
+            // exported, so a retry takes onoff's previously-exported path, which swallows errors; verify edge ourselves.
+            if (err?.code !== "EINVAL" || !fs.existsSync(`/sys/class/gpio/gpio${address.gpio}`)) throw err;
+            logger.warn(`GPIO line ${address.gpio} rejected configuration right after export (${err.message}); retrying.`);
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+            let gpio: any;
+            try {
+                gpio = new this.gp(address.gpio, direction, edge, options);
+                if (edge && direction === "in") {
+                    const actual = fs.readFileSync(`/sys/class/gpio/gpio${address.gpio}/edge`, "utf8").trim();
+                    if (actual !== edge) throw new Error(`edge is '${actual}' after retry, expected '${edge}'`);
+                }
+                return gpio;
+            } catch (retryErr) {
+                try { if (gpio && typeof gpio.unexport === "function") gpio.unexport(); else fs.writeFileSync("/sys/class/gpio/unexport", `${address.gpio}`); } catch (e) { /* best effort */ }
+                throw retryErr;
+            }
+        }
     }
 }
 
