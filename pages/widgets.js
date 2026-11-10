@@ -601,8 +601,10 @@ var dataBinder = {
         if (typeof val === 'number') return val;
         else if (typeof val === 'undefined' || val === null) return;
         else if (typeof val.getTime === 'function') return val.getTime();
+        else if (typeof val === 'boolean') return val ? 1 : 0;
+        else if (typeof val === 'object') return;
         try {
-            var tval = val.replace(/[^0-9\.\-]+/g, '');
+            var tval = String(val).replace(/[^0-9\.\-]+/g, '');
             var v;
             if (tval.indexOf('.') !== -1) {
                 v = parseFloat(tval);
